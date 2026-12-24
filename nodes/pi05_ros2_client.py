@@ -43,8 +43,8 @@ SCRIPT_VERSION = "ros2_jazzy_qrb_async_chunk_smooth_v5"
 class Args:
     prompt: str = "pick up the knife and the spoon, and place them into separate boxes"
     num_steps: int = 10000
-    horizon_steps: int = 50
-    control_dt: float = 0.025
+    horizon_steps: int = 40
+    control_dt: float = 0.03
 
     fixed_prefetch_step: int = -1
     inference_latency_p95_ms: float = 550.0

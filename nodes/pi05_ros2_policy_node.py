@@ -97,7 +97,7 @@ def main() -> None:
         tokenizer_path=args.tokenizer,
         default_prompt=args.prompt,
         num_steps=args.num_steps,
-        use_qrb_sdk=False,
+        use_qrb_sdk=True,
     )
     if not args.no_warmup:
         dummy = {
