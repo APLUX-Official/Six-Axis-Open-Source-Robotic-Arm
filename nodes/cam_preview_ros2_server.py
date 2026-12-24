@@ -444,6 +444,18 @@ HTML_PAGE = """<!DOCTYPE html>
   render();
   pollStatus();
   setInterval(pollStatus, 2000);
+  setInterval(() => {
+    document.querySelectorAll('#grid-wrap video').forEach(v => {
+      try {
+        if (v.readyState >= 2 && v.buffered && v.buffered.length > 0) {
+          const end = v.buffered.end(v.buffered.length - 1);
+          if (end - v.currentTime > 0.45) {
+            v.currentTime = Math.max(0, end - 0.1);
+          }
+        }
+      } catch (e) {}
+    });
+  }, 500);
 </script>
 </body>
 </html>
@@ -495,6 +507,17 @@ class H264StreamStore:
         self._frames: Dict[str, int] = {k: 0 for k in TOPICS}
         self._ts: Dict[str, deque] = {k: deque(maxlen=30) for k in TOPICS}
         self._subs: Dict[str, Set[queue.Queue]] = {k: set() for k in TOPICS}
+        self._wakeup_until: Dict[str, float] = {k: 0.0 for k in TOPICS}
+        self._last_active: Dict[str, float] = {k: 0.0 for k in TOPICS}
+
+    def request_wakeup(self, cam: str, duration_s: float = 3.0) -> None:
+        with self._lock:
+            self._wakeup_until[cam] = max(self._wakeup_until[cam], time.monotonic() + duration_s)
+
+    def needs_stream(self, cam: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            return len(self._subs[cam]) > 0 or now < self._wakeup_until[cam]
 
     def update(self, cam: str, msg: CompressedImage) -> None:
         pkt = bytes(msg.data)
@@ -517,6 +540,7 @@ class H264StreamStore:
 
         now = time.monotonic()
         with self._lock:
+            self._last_active[cam] = now
             if new_sps is not None:
                 self._sps[cam] = new_sps
             if new_pps is not None:
@@ -544,7 +568,10 @@ class H264StreamStore:
 
     def subscribe(self, cam: str) -> Tuple[Optional[bytes], Optional[bytes], List[bytes], queue.Queue]:
         q: queue.Queue = queue.Queue(maxsize=60)
+        now = time.monotonic()
         with self._lock:
+            if not self._subs[cam] and (now - self._last_active[cam]) > 2.0:
+                self._gop[cam] = []
             sps = self._sps[cam]
             pps = self._pps[cam]
             gop = list(self._gop[cam])
@@ -554,6 +581,8 @@ class H264StreamStore:
     def unsubscribe(self, cam: str, q: queue.Queue) -> None:
         with self._lock:
             self._subs[cam].discard(q)
+            if not self._subs[cam]:
+                self._last_active[cam] = time.monotonic()
 
     def get_snapshot_annexb(self, cam: str) -> Optional[bytes]:
         with self._lock:
@@ -582,6 +611,7 @@ class H264StreamStore:
                     "topic": topic,
                     "frames": self._frames[cam],
                     "fps": fps,
+                    "active_clients": len(self._subs[cam]),
                     "has_sps": self._sps[cam] is not None,
                     "has_pps": self._pps[cam] is not None,
                     "has_idr": self._idr_pkt[cam] is not None,
@@ -690,8 +720,10 @@ class RobotControlBridge:
 
 
 def _wait_initial_gop(
-    store: H264StreamStore, cam: str, timeout_s: float = 5.0
+    store: H264StreamStore, feeder: "Nv12Feeder", cam: str, timeout_s: float = 10.0
 ) -> Tuple[Optional[bytes], Optional[bytes], List[bytes], queue.Queue]:
+    store.request_wakeup(cam, timeout_s + 1.0)
+    feeder.ensure_subscribed(cam)
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline and rclpy.ok():
         sps, pps, gop, q = store.subscribe(cam)
@@ -702,7 +734,7 @@ def _wait_initial_gop(
     return store.subscribe(cam)
 
 
-def make_handler(store: H264StreamStore, ctrl: RobotControlBridge):
+def make_handler(store: H264StreamStore, nv12_feeder: "Nv12Feeder", ctrl: RobotControlBridge):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return
@@ -748,7 +780,14 @@ def make_handler(store: H264StreamStore, ctrl: RobotControlBridge):
                 if cam not in TOPICS:
                     self.send_error(404, "unknown camera")
                     return
+                store.request_wakeup(cam, 5.0)
+                nv12_feeder.ensure_subscribed(cam)
                 annexb = store.get_snapshot_annexb(cam)
+                if annexb is None:
+                    dl = time.monotonic() + 4.0
+                    while time.monotonic() < dl and annexb is None and rclpy.ok():
+                        time.sleep(0.05)
+                        annexb = store.get_snapshot_annexb(cam)
                 if annexb is None:
                     self.send_error(503, "no IDR frame yet")
                     return
@@ -790,7 +829,7 @@ def make_handler(store: H264StreamStore, ctrl: RobotControlBridge):
                 if cam not in TOPICS:
                     self.send_error(404, "unknown camera")
                     return
-                sps, pps, gop, q = _wait_initial_gop(store, cam)
+                sps, pps, gop, q = _wait_initial_gop(store, nv12_feeder, cam)
                 self.send_response(200)
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Type", "video/h264")
@@ -820,7 +859,7 @@ def make_handler(store: H264StreamStore, ctrl: RobotControlBridge):
                 if cam not in TOPICS:
                     self.send_error(404, "unknown camera")
                     return
-                sps, pps, gop, q = _wait_initial_gop(store, cam)
+                sps, pps, gop, q = _wait_initial_gop(store, nv12_feeder, cam)
                 if not gop:
                     store.unsubscribe(cam, q)
                     self.send_error(503, "no H.264 stream yet")
@@ -862,7 +901,7 @@ def make_handler(store: H264StreamStore, ctrl: RobotControlBridge):
                             proc.stdin.write(pkt)
                             proc.stdin.flush()
                             if idx + 1 < len(gop):
-                                time.sleep(0.005)
+                                time.sleep(0.002)
                         while not stop_ev.is_set() and rclpy.ok():
                             try:
                                 pkt = q.get(timeout=0.25)
@@ -921,19 +960,47 @@ class ReuseThreadingHTTPServer(ThreadingHTTPServer):
 
 
 class Nv12Feeder:
-    """Converts raw rgb8/bgr8 camera frames to NV12 (rate-limited to 15 fps) for qrb_ros::video::Encoder."""
+    """Dynamically subscribes to raw rgb8/bgr8 topics only when clients need H.264/snap."""
 
-    def __init__(self, node: Node, target_fps: float = 15.0) -> None:
+    def __init__(self, node: Node, store: H264StreamStore, target_fps: float = 12.0) -> None:
+        self._node = node
+        self._store = store
         self._min_dt = 1.0 / max(target_fps, 1.0)
         self._last_ts: Dict[str, float] = {k: 0.0 for k in RAW_TOPICS}
+        self._sub_lock = threading.Lock()
+        self._subs: Dict[str, Optional[object]] = {k: None for k in RAW_TOPICS}
         self._pubs = {
             cam: node.create_publisher(ROSImage, topic, 2)
             for cam, topic in NV12_TOPICS.items()
         }
-        for cam, topic in RAW_TOPICS.items():
-            node.create_subscription(ROSImage, topic, lambda msg, c=cam: self._on_raw(c, msg), 1)
+        node.create_timer(0.5, self._reconcile_subs)
+
+    def ensure_subscribed(self, cam: str) -> None:
+        with self._sub_lock:
+            if self._subs[cam] is None:
+                self._subs[cam] = self._node.create_subscription(
+                    ROSImage, RAW_TOPICS[cam], lambda msg, c=cam: self._on_raw(c, msg), 1
+                )
+
+    def _reconcile_subs(self) -> None:
+        for cam in RAW_TOPICS:
+            need = self._store.needs_stream(cam)
+            with self._sub_lock:
+                sub = self._subs[cam]
+                if need and sub is None:
+                    self._subs[cam] = self._node.create_subscription(
+                        ROSImage, RAW_TOPICS[cam], lambda msg, c=cam: self._on_raw(c, msg), 1
+                    )
+                elif not need and sub is not None:
+                    self._subs[cam] = None
+                    try:
+                        self._node.destroy_subscription(sub)
+                    except Exception:
+                        pass
 
     def _on_raw(self, cam: str, msg: ROSImage) -> None:
+        if not self._store.needs_stream(cam):
+            return
         now = time.monotonic()
         if now - self._last_ts[cam] < self._min_dt:
             return
@@ -980,7 +1047,7 @@ def main() -> None:
     node = Node("cam_preview_ros2_server")
     store = H264StreamStore()
     ctrl = RobotControlBridge(node)
-    _feeder = Nv12Feeder(node, target_fps=15.0)
+    feeder = Nv12Feeder(node, store, target_fps=12.0)
     for cam, topic in TOPICS.items():
         node.create_subscription(CompressedImage, topic, lambda msg, c=cam: store.update(c, msg), 10)
 
@@ -989,7 +1056,7 @@ def main() -> None:
     spin_t = threading.Thread(target=executor.spin, daemon=True)
     spin_t.start()
 
-    server = ReuseThreadingHTTPServer((args.host, args.port), make_handler(store, ctrl))
+    server = ReuseThreadingHTTPServer((args.host, args.port), make_handler(store, feeder, ctrl))
     server.daemon_threads = True
     node.get_logger().info(f"qrb_ros_video H.264 preview server listening on http://{args.host}:{args.port}")
     try:
