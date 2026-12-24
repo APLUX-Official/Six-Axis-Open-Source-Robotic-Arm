@@ -3,8 +3,8 @@
 本项目实现在 **高通 IQ9（QCS9075，Ubuntu 24.04，Hexagon HTP v73 NPU）** 单板上，基于 **QIR SDK（`qirp-sdk` / ROS 2 Jazzy）** 完成 `pi0.5` VLA 模型推理与 **松灵（Agilex）PiPER USB 双机械臂 + 3 路 USB 相机** 的全闭环控制。
 
 - **单板全闭环**：无需外接 GPU 服务器与工控机，相机采集、DMA-BUF 零拷贝、NPU 推理（约 `500 ms`/次）与双臂控制全部运行在一台 IQ9 上；
-- **QIR SDK 全链路**：`qrb_ros_camera 4.0`（RealSense 后端）+ `lib_mem_dmabuf` / `qrb_ros_transport_image_type`（DMA-BUF 零拷贝）+ `qrb_ros_video`（V4L2 硬件 H.264 编码）+ `qrb_ros_tensor_list_msgs/TensorList` + `QAIRT / QNN HTP v73` + `FastRPC`；
-- **Web 控制台（`:8090`）**：基于 `qrb_ros_video` 硬件 H.264 → fMP4 `<video>` 实时三路相机预览 + **“停止推理” / “停止并归零位”** 急停按钮。
+- **QIR SDK 全链路**：`qrb_ros_camera 4.0`（RealSense 后端）+ `lib_mem_dmabuf` / `qrb_ros_transport_image_type`（DMA-BUF 零拷贝）+ `qrb_ros_tensor_list_msgs/TensorList` + `QAIRT / QNN HTP v73` + `FastRPC`；
+- **Web 控制台（`:8090`）**：按需订阅 MJPEG over HTTP 实时三路相机预览（`<100 ms` 低延迟，空闲零编码开销）+ **“停止推理” / “停止并归零位”** 急停按钮。
 
 ---
 
@@ -20,10 +20,7 @@
     • QIR SDK 原生直连: pi05_ros2_client.py ──(qrb_ros_tensor_list_msgs/TensorList)──▶ /pi05_ros2_policy_node (HTP v73)
     • WebSocket 对照版: pi05_ws_client.py   ──▶ policy_server_v2_ros2.py (:16673) ──────▶ /pi05_ros2_policy_node (HTP v73)
                                                                                           │
-  Web 预览与急停 (:8090):
-    /mid|left|right_camera/color/image_raw ──▶ cam_preview_ros2_server (NV12 15fps) ──▶ /preview/{cam}/nv12
-      ──▶ qrb_ros_video (enc_{mid,left,right}, V4L2 H.264 硬件编码) ──▶ /preview/{cam}/h264
-      ──▶ cam_preview_ros2_server (ffmpeg -c:v copy fMP4 <video> + /snap + 停止/归零位)
+  Web 预览与急停 (:8090): cam_preview_ros2_server.py (按需订阅 MJPEG over HTTP + 停止/归零位) ◀──┘
 ```
 
 ---
@@ -65,7 +62,7 @@ ls -la /dev/v4l/by-id/
 
 1. 按高通官方文档在 IQ9 上安装 **QIR SDK（Ubuntu 24.04 / ROS 2 Jazzy）**，确保以下核心包就位：
    - `qirp-sdk`、`qairt-libs`、`qairt-headers`、`qairt-dsp-binaries`、`qcom-fastrpc1`
-   - `ros-jazzy-qrb-ros-tensor-list-msgs`、`ros-jazzy-lib-mem-dmabuf`、`ros-jazzy-qrb-ros-transport-image-type`、`ros-jazzy-qrb-ros-video`
+   - `ros-jazzy-qrb-ros-tensor-list-msgs`、`ros-jazzy-lib-mem-dmabuf`、`ros-jazzy-qrb-ros-transport-image-type`
 2. 验证 HTP v73 NPU 硬件通路正常：
    ```bash
    export ADSP_LIBRARY_PATH="/usr/share/qcom/sa8775p/Qualcomm/SA8775P-RIDE/dsp/cdsp;/usr/share/qcom/sa8775p/Qualcomm/SA8775P-RIDE/dsp/cdsp1;/usr/lib/rfsa/adsp;/dsp"
@@ -83,7 +80,6 @@ sudo apt-get install -y \
   python3-venv \
   v4l-utils \
   can-utils \
-  ffmpeg \
   cmake g++ pkg-config libopencv-dev
 
 # 1. 确保当前用户在 video / dmaheap 相关权限组中（用于访问相机与 /dev/dma_heap/system）
@@ -172,7 +168,7 @@ bash ~/pi05_iq9/scripts/start_all.sh
 
 1. `qrb_ros_camera`（前视 RealSense）+ `qrb_zerocopy_cam_node`（腕部相机）+ `piper_ros2_node.py`（双臂 CAN）；
 2. `/pi05_ros2_policy_node`（QNN HTP v73 常驻推理服务，自动等待预热完成）；
-3. `:8090` Web 预览与急停归零控制台（`qrb_video_preview.launch.py` 启动 `qrb_ros::video::Encoder` 硬件 H.264 编码 + `cam_preview_ros2_server.py` 提供 `/video/{cam}.mp4`、`/h264/{cam}`、`/snap/{cam}`、`/api/status` 与 `/api/stop`、`/api/stop_and_home`）。
+3. `:8090` Web 预览与急停归零控制台（`cam_preview_ros2_server.py` 按需订阅提供 `/stream/{cam}` MJPEG、`/snap/{cam}`、`/api/status` 与 `/api/stop`、`/api/stop_and_home`）。
 
 > **重要**：`start_all.sh` 默认会**复用已在运行的策略节点**（防止反复杀掉 QNN 进程导致内核 DMA-BUF 泄漏）。仅在更换模型时才传 `--restart-policy`。
 
@@ -237,8 +233,6 @@ source /opt/ros/jazzy/setup.bash
 ros2 node list
 ros2 topic info -v /qrb_inference_input_tensor
 ros2 topic info -v /qrb_inference_output_tensor
-ros2 topic info -v /preview/mid/h264
-ros2 topic hz /preview/mid/h264
 curl -fsS http://127.0.0.1:8090/api/status
 
 # 检查推理进程打开的 FastRPC NPU 句柄与 DMA-BUF 映射

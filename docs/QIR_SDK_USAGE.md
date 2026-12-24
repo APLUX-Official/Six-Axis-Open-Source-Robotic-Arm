@@ -1,4 +1,4 @@
-# IQ9（<IQ9_IP>）pi0.5 部署中的 QIR-SDK 使用清单
+# IQ9pi0.5 部署中的 QIR-SDK 使用清单
 
 > 说明对象：当前 90 上的 pi0.5完整链路
 > `pi05_ros2_policy_node`（server）+ `pi05_ros2_client.py`（client）+ 相机/硬件节点。
@@ -84,7 +84,7 @@ flowchart LR
   - 订阅 `/left_joint_states`、`/right_joint_states`（client 下发）
   - 发布 `/left_joint_states_feedback`、`/right_joint_states_feedback`（反馈）
 - `/piper/enable` 用标准 `std_srvs/srv/Trigger`，client 用 `create_client(Trigger, ...)` 使能电机。
-- 相机预览 `nodes/cam_preview_ros2_server.py` 只订阅 `sensor_msgs/Image` + `JointState`，不引入任何私有消息。
+- 相机预览 `nodes/cam_preview_ros2_server.py` 按需订阅标准 `sensor_msgs/Image` 和 `JointState`（无人查看网页时自动退订），提供 MJPEG over HTTP 预览与急停接口，不引入任何私有消息。
 
 ### 1.2 Client 侧
 
@@ -118,10 +118,10 @@ flowchart LR
   - 反向开关为 `qnn_policy.py --no-qrb-sdk`；`pi05_knife_spoon_30000/bench.py:55` 的 baseline 分支仍保留 `use_qrb_sdk=False`。
   - **生效前提**：① 模型目录下需存在 `vision_encoder_fp32io.bin`（当前 `folded/` 里没有，需单独准备）；② 服务需以 `Pi05QnnBinPolicy` 路径启动，而当前在跑的 `--backend folded` 走 `FoldedPolicy`（其 `libqnn_runner.so` 直调 QNN，不含 SDK 桥接）。日志中未见 `qir_sdk_vision: qrb_inference_manager` 即说明尚未实际命中。
 
-### 2.2 `lib_mem_dmabuf` + QNN — 自研 `qnn_runner.cpp`
+### 2.2 `lib_mem_dmabuf` + QNN
 
 - 文件：`runtime/native/qnn_runner.cpp` → `runtime/lib/libqnn_runner.so`
-- 不是「重写 SDK」，而是**绕开 `qrb_inference_manager` 的单模型单输入限制，直接用 QNN C API**（`QnnInterface`/`QnnGraph`/`QnnContext`）+ **SDK 的 `lib_mem_dmabuf`**。
+- **`qrb_inference_manager` 的单模型单输入限制，直接用 QNN C API**（`QnnInterface`/`QnnGraph`/`QnnContext`）+ **SDK 的 `lib_mem_dmabuf`**。
 - 只改了这些点：
   - 自己 `dlopen` `libQnnHtp.so` / `libQnnSystem.so`，手工 load context binary；
   - 输入用 `lib_mem_dmabuf::DmaBuffer::alloc(..., "/dev/dma_heap/system")` + `memRegister(fd)`；
@@ -161,16 +161,16 @@ flowchart LR
 
 （ `/opt/ros/jazzy/share` 已装，链路里没有订阅者/发布者）
 
-| 包                                                                               | 用途                                | 未用原因                                                                                    |
-| -------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------- |
-| `qrb_ros_nn_inference`                                                         | 通用 NN 推理节点                    | 同上：pi0.5 多段/动态 prompt，用不上                                                        |
-| `qrb_ros_colorspace_convert`                                                   | NV12/RGB 色彩空间转换               | 相机已直接输出 `rgb8`；client 侧用 `cv2.cvtColor`                                       |
-| `qrb_ros_cv_tensor_common_process`                                             | letterbox/resize/normalize 前置处理 | 预处理（`resize_with_pad_hwc` → 224×224 → `[-1,1]`）在 Python 里做，便于和训练侧对齐 |
-| `qrb_ros_yolo_process`                                                         | 检测后处理                          | 没有检测任务                                                                                |
-| `qrb_ros_video`                                                                | 视频编码/推流                       | 预览用 MJPEG over HTTP（`cam_preview_ros2_server.py:8090`），够用                         |
-| `qrb_ros_vision_msgs`                                                          | 检测/分割结果消息                   | 无                                                                                          |
-| `qrb_ros_camera`（对双腕相机）                                                 | 相机插件                            | 已用于**前视 RealSense**（见 1.1(1)）；双腕 Dabai 未走它                              |
-| 其他（`qrb_ros_imu`、`qrb_ros_battery`、AMR/SLAM/audio/system_monitor 系列） | 机器人平台通用件                    | 本任务只用双臂 + 3 相机                                                                     |
+| 包                                                                               | 用途                                | 未用原因                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `qrb_ros_nn_inference`                                                         | 通用 NN 推理节点                    | 同上：pi0.5 多段/动态 prompt，用不上                                                                                                                                                                                      |
+| `qrb_ros_colorspace_convert`                                                   | NV12/RGB 色彩空间转换               | 其 OpenGLES 后端在无显示器环境下报 `Failed to get default display / EGL init failed`；推理侧在 Python 内做预处理 |
+| `qrb_ros_cv_tensor_common_process`                                             | letterbox/resize/normalize 前置处理 | 预处理（`resize_with_pad_hwc` → 224×224 → `[-1,1]`）在 Python 里做，便于和训练侧对齐                                                                                                                               |
+| `qrb_ros_yolo_process`                                                         | 检测后处理                          | 没有检测任务                                                                                                                                                                                                              |
+| `qrb_ros_video`                                                                | 视频编码/推流                       | 无头环境下 `qrb_ros_colorspace_convert` EGL 初始化失败，Python 软转 NV12+DDS 会抢占推理带宽；`:8090` 改用按需 MJPEG over HTTP（低延迟且不干扰推理） |
+| `qrb_ros_vision_msgs`                                                          | 检测/分割结果消息                   | 无                                                                                                                                                                                                                        |
+| `qrb_ros_camera`（对双腕相机）                                                 | 相机插件                            | 已用于**前视 RealSense**（见 1.1(1)）；双腕 Dabai 未走它                                                                                                                                                            |
+| 其他（`qrb_ros_imu`、`qrb_ros_battery`、AMR/SLAM/audio/system_monitor 系列） | 机器人平台通用件                    | 本任务只用双臂 + 3 相机                                                                                                                                                                                                   |
 
 ---
 
@@ -190,7 +190,7 @@ ls /opt/ros/jazzy/share | grep -E '^qrb|^dmabuf|^lib_mem'
 ls /opt/ros/jazzy/lib | grep -E 'qrb_inference_manager|qrb_camera'
 
 # 2) 当前谁在跑
-pgrep -af 'pi05_ros2_policy_node|qrb_zerocopy_cam_node|qrb_realsense_mid|piper_ros2_node|policy_server_v2'
+pgrep -af 'pi05_ros2_policy_node|qrb_zerocopy_cam_node|qrb_realsense_mid|piper_ros2_node|policy_server_v2|cam_preview_ros2_server'
 
 # 3) SDK 主题是否通
 ros2 topic info /qrb_inference_input_tensor -v
@@ -202,6 +202,7 @@ grep 'QNN-DMABUF' /home/ubuntu/pi05_iq9/logs/ros2_policy.log
 
 # 5) 服务端 metadata 里 qir_sdk_vision 是哪一个
 grep -o '"qir_sdk_vision": *"[^"]*"' /home/ubuntu/pi05_iq9/logs/ros2_policy.log
-```
 
-> 备注：`piper_ros2_node.py` 当前进程（PID 52770）启动时间早于最新的抖动抑制改动，需要重启 `start_ros2_hw.sh` 才生效。
+# 6) :8090 预览服务状态
+curl -fsS http://127.0.0.1:8090/api/status
+```
