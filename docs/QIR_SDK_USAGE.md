@@ -44,7 +44,7 @@ flowchart LR
   - `buffer_count=8`、`queue_depth=4`、`publish_metadata=False`、`enable_pointcloud=False`
 - 主题重映射沿用 SDK 默认命名：`/cam0_color → /mid_camera/color/image_raw`。
 - `extra_arguments=[{"use_intra_process_comms": True}]`，与 SDK 示例一致。
-- 启动方式：`start_ros2_hw.sh` 检测到 `$HOME/qrb_camera_ws/install/setup.bash` 后 `ros2 launch`；否则前视相机由自研节点兜底，且零拷贝节点不再抢 RealSense。
+- 启动方式：`start_ros2_hw.sh` 检测到 `$BASE_DIR/qrb_camera_ws/install/setup.bash`（即 `~/pi05_iq9/qrb_camera_ws/install/setup.bash`）后执行 `ros2 launch`；否则前视相机由自研节点兜底，且零拷贝节点不再抢 RealSense。
 
 #### (2) `qrb_ros_transport_image_type` + `lib_mem_dmabuf`：DMA-BUF 零拷贝图像传输
 

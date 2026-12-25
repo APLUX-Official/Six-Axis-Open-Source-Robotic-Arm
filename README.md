@@ -119,40 +119,34 @@ bash runtime/native/build.sh
 - `libqrb_vision_bridge.so`
 - `qrb_zerocopy_cam_node`（C++ 进程内 `lib_mem_dmabuf` 零拷贝相机容器）
 
-### 第 5 步：（推荐）编译 `qrb_camera 4.0` RealSense 后端
+### 第 5 步：（推荐）编译 `qrb_camera 4.0.0` RealSense 后端
 
-如果希望前视 RealSense D435i 也直接走高通新版 `qrb_ros_camera`（`realsense` 插件 + DMA-BUF）：
+系统 `apt` 源自带的 `ros-jazzy-qrb-ros-camera`（`2.0.2`）仅包含 MIPI QMMF 后端，不含 USB RealSense 后端。本仓库已将高通 `qualcomm-qrb-ros` 新版源码（`plugin_discovery`、`lib_mem_dmabuf 1.1.3`、`qrb_ros_transport 1.4.0`、`qrb_camera 4.0.0`、`qrb_ros_camera 4.0.0`）直接随仓打包在 `~/pi05_iq9/qrb_camera_ws/src/` 下，一键编译即可：
 
 ```bash
-mkdir -p ~/pi05_iq9/qrb_camera_ws/src
-# 将高通 QIR SDK 的 plugin_discovery、lib_mem_dmabuf、qrb_ros_transport、qrb_ros_camera 源码放入 src/
-cd ~/pi05_iq9/qrb_camera_ws
-source /opt/ros/jazzy/setup.bash
-colcon build --packages-select plugin_discovery
-source ~/pi05_iq9/qrb_camera_ws/install/setup.bash
-colcon build --allow-overriding lib_mem_dmabuf qrb_ros_camera qrb_ros_transport_image_type qrb_ros_transport_point_cloud2_type \
-  --packages-select lib_mem_dmabuf qrb_ros_transport_image_type qrb_ros_transport_point_cloud2_type qrb_camera qrb_ros_camera
+cd ~/pi05_iq9
+bash scripts/build_qrb_camera.sh
 ```
 
-> 若不编译 `qrb_camera_ws`，`start_ros2_hw.sh` 会自动回退由 `qrb_zerocopy_cam_node` 统一接管全部 3 路相机（同样走 `lib_mem_dmabuf` 零拷贝）。
+> **注意**：`qrb_camera_ws` 必须位于 `~/pi05_iq9/qrb_camera_ws`（`start_ros2_hw.sh` 通过 `$BASE_DIR/qrb_camera_ws/install/setup.bash` 检测）。若跳过此步，`start_ros2_hw.sh` 会自动回退由 `qrb_zerocopy_cam_node` 统一接管全部 3 路相机（同样走 `lib_mem_dmabuf` 零拷贝）。
 
-### 第 6 步：放入离线编译好的 QNN v73 模型文件
+### 第 6 步：放入离线编译好的 QNN v73 量化模型文件
 
-由于模型权重体积较大（约 3.5 GB，未包含在 Git 仓库中），已预存至内网共享服务器 `192.168.110.204:/data/share_nips/models/pi05_iq9_folded/`。可直接从 `204` 拉取到 IQ9：
+由于模型权重体积较大（约 3.5 GB，未包含在 Git 仓库中），当前内网复现已预存至共享服务器 `192.168.110.204:/data/share_nips/models/pi05_iq9_folded/`（使用内网 `204` 账号拉取）：
 
 ```bash
 mkdir -p ~/pi05_iq9/folded_policy/folded
 scp -r <USER>@192.168.110.204:/data/share_nips/models/pi05_iq9_folded/* ~/pi05_iq9/folded_policy/folded/
+cd ~/pi05_iq9/folded_policy/folded && sha256sum -c SHA256SUMS
 ```
 
-或者手动将以下文件放入对应目录：
+目录完整文件清单（合计 `3.5G`）：
 
-- **推荐：量化 `folded` 模型（W8A16 / W4，`~500 ms`/次）** → 放入 `~/pi05_iq9/folded_policy/folded/`：
+- **量化 `folded` 模型（Vision/Backbone `W8A16` + Action Expert `W4` 混合精度量化，`~500 ms`/次）** → 位于 `~/pi05_iq9/folded_policy/folded/`：
   - `vision_encoder.serialized.bin` + `vision_encoder_binary_info.json`
   - `backbone_part{1,2,3}.serialized.bin` + `backbone_part{1,2,3}_binary_info.json`
   - `action_expert_per.serialized.bin` + `action_expert_per_binary_info.json`
-  - `prefix_embedding_fp16.npy`、`norm_stats.json`、`paligemma_tokenizer.model`、`runtime_config.json`
-- **备选：FP16 模型（`~2.4 s`/次）** → 放入 `~/pi05_iq9/models/`，启动时设置 `PI05_IQ9_POLICY_VARIANT=baseline`。
+  - `prefix_embedding_fp16.npy`、`norm_stats.json`、`paligemma_tokenizer.model`、`runtime_config.json`、`SHA256SUMS`
 
 ---
 
@@ -196,24 +190,25 @@ bash ~/pi05_iq9/scripts/run_knife_spoon.sh dry 20
 ### 4.4 真机测试与急停归零
 
 ```bash
-# 上真机执行（请确认桌面净空、急停开关在手边）
-bash ~/pi05_iq9/scripts/run_knife_spoon.sh real
+# 上真机执行（请先确认桌面净空、已打开 :8090 控制台准备随时点击停止按钮；单轮验收建议传 300 步）
+bash ~/pi05_iq9/scripts/run_knife_spoon.sh real 300
 ```
 
-- **随时停止并平滑回零位**：
-  - 在运行终端按 **`Ctrl+C`**（等待 `2.5s` 平滑回零；1s 后再按一次可强制中止）；
-  - 或在浏览器 `http://<IQ9_IP>:8090` 点击顶部 **“停止推理”** 或 **“停止并归零位”**；
+- **随时停止并平滑回零位（无物理急停按钮，不推荐直接断电停止）**：
+  - 在浏览器 `http://<IQ9_IP>:8090` 点击顶部 **“停止推理”** 或 **“停止并归零位”**（均会平滑回零位）；
+  - 或在运行终端按 **`Ctrl+C`**（等待 `2.5s` 平滑回零；1s 后再按一次可强制中止）；
   - 或执行：`pkill -INT -f '[p]i05_(ros2|ws)_client.py'`。
 
-### 4.5 （可选）无 QIR SDK WebSocket Client 对照测试
+### 4.5 （可选）OpenPI WebSocket Client 对照测试
 
 ```bash
-# 1. 启动 :16673 WebSocket 桥接
+# 1. 启动 :16673 WebSocket 桥接（后端仍通过 /qrb_inference_*_tensor 调用常驻策略节点，故需先运行 start_all.sh）
 cd ~/pi05_iq9/folded_policy && mkdir -p logs
-nohup ./ws_bridge/start_websocket_policy.sh --host 0.0.0.0 --port 16673 \
+nohup ./ws_bridge/start_websocket_policy.sh --host 127.0.0.1 --port 16673 \
   </dev/null >logs/websocket_policy.log 2>&1 &
+curl -fsS http://127.0.0.1:16673/healthz
 
-# 2. 运行不走 QIR SDK TensorList 的 WebSocket Client（也可填远程 GPU 服务器的 WS_HOST/WS_PORT）
+# 2. 运行客户端不直接组装 TensorList 的 WebSocket Client（也可填远程 GPU 服务器的 WS_HOST/WS_PORT）
 WS_HOST=127.0.0.1 WS_PORT=16673 bash ~/pi05_iq9/scripts/run_knife_spoon_ws.sh dry 20
 ```
 

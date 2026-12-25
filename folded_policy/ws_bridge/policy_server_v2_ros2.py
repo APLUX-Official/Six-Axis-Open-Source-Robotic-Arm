@@ -21,6 +21,7 @@ from rclpy.signals import SignalHandlerOptions
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runtime"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "baseline"))
 from msgpack_numpy import packb, unpack_array
 

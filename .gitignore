@@ -2,10 +2,14 @@
 __pycache__/
 *.py[cod]
 *$py.class
-logs/
-models/
+/logs/
+folded_policy/logs/
+/models/
 folded_policy/folded/
 folded_policy/baseline/
+qrb_camera_ws/build/
+qrb_camera_ws/install/
+qrb_camera_ws/log/
 runtime/lib/
 runtime/native/build_*/
 *.bin

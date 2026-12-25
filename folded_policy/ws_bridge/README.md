@@ -9,19 +9,19 @@
 
 ## 启动
 
-桥接入口已经放在 IQ9 的 `/home/ubuntu/pi05_knife_spoon_30000/ws_bridge/`。从 IQ9 上以 `ubuntu` 执行以下命令即可前台运行。板上的 ROS 2 Jazzy 和 `~/pi05_iq9/.venv` 已有依赖，桥接入口只启动 WebSocket 进程。
+桥接入口位于 `~/pi05_iq9/folded_policy/ws_bridge/`。从 IQ9 上以 `ubuntu` 执行以下命令即可前台运行。板上的 ROS 2 Jazzy 和 `~/pi05_iq9/.venv` 已有依赖，桥接入口只启动 WebSocket 进程。
 
 ```bash
-cd ~/pi05_knife_spoon_30000
-./ws_bridge/start_websocket_policy.sh --host <IQ9_IP> --port 16673
+cd ~/pi05_iq9/folded_policy
+./ws_bridge/start_websocket_policy.sh --host 127.0.0.1 --port 16673
 ```
 
 已启动的实例可以直接连接。需手动后台启动时，在确认 16673 端口空闲后执行以下命令。
 
 ```bash
-cd ~/pi05_knife_spoon_30000
+cd ~/pi05_iq9/folded_policy
 mkdir -p logs
-nohup ./ws_bridge/start_websocket_policy.sh --host <IQ9_IP> --port 16673 \
+nohup ./ws_bridge/start_websocket_policy.sh --host 127.0.0.1 --port 16673 \
   </dev/null >logs/websocket_policy.log 2>&1 &
 printf '%s\n' "$!" > logs/websocket_policy.pid
 ```
@@ -42,13 +42,13 @@ curl -fsS http://<IQ9_IP>:16673/healthz
 source /opt/ros/jazzy/setup.bash
 ros2 topic info -v /qrb_inference_input_tensor
 ros2 topic info -v /qrb_inference_output_tensor
-tail -n 50 ~/pi05_knife_spoon_30000/logs/websocket_policy.log
+tail -n 50 ~/pi05_iq9/folded_policy/logs/websocket_policy.log
 ```
 
-前台桥接用 `Ctrl+C` 停止。后台桥接先核对 PID 对应 `policy_server_v2_ros2.py`，再发 `TERM`。
+前台桥接用 `Ctrl+C` 停止。后台桥接可执行 `pkill -f '[p]olicy_server_v2_ros2.py'` 或核对 PID 后发送 `TERM`：
 
 ```bash
-cd ~/pi05_knife_spoon_30000
+cd ~/pi05_iq9/folded_policy
 pid=$(cat logs/websocket_policy.pid)
 ps -p "$pid" -o args=
 if ps -p "$pid" -o args= | grep -Fq '/ws_bridge/policy_server_v2_ros2.py'; then
@@ -84,15 +84,6 @@ print(policy.get_server_metadata())
 
 隔离 ROS 域内用原 `Pi05Ros2PolicyNode` 的消息适配器和测试策略验证了旧字段、双客户端请求、输入错误及超时后的回包。随后从工作区用仓库自带的 `WebsocketClientPolicy` 发了一帧录制观测到 `<IQ9_IP>:16673`，现有 IQ9 策略返回有限的 `float32[50,14]` 动作。该请求的策略推理为 498.7 ms，客户端往返为 523.2 ms。 [隔离测试](../logs/websocket_bridge_smoke.log) · [现有后端测试](../logs/websocket_bridge_live.log)
 
-## 从工作区同步入口
+## 备注
 
-以下在宿主机工作区根目录执行，适用于更新桥接代码。`baseline/msgpack_numpy.py` 是桥接复用的 NumPy 编解码器。
-
-```bash
-root=iq9_pi05/knife_spoon_30000
-ssh ubuntu@<IQ9_IP> 'mkdir -p ~/pi05_knife_spoon_30000/ws_bridge ~/pi05_knife_spoon_30000/baseline'
-rsync -a "$root/ws_bridge/start_websocket_policy.sh" "$root/ws_bridge/policy_server_v2_ros2.py" "$root/ws_bridge/README.md" \
-  ubuntu@<IQ9_IP>:pi05_knife_spoon_30000/ws_bridge/
-rsync -a "$root/baseline/msgpack_numpy.py" \
-  ubuntu@<IQ9_IP>:pi05_knife_spoon_30000/baseline/
-```
+桥接代码与 `runtime/msgpack_numpy.py` 已随仓库统一打包在 `~/pi05_iq9/` 下，无需单独同步。
