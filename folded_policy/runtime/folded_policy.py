@@ -10,7 +10,11 @@ import numpy as np
 from .host_tensors import build_host_tensors
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PACKAGE_ROOT / "baseline"))
+REPO_ROOT = PACKAGE_ROOT.parent
+for _p in (REPO_ROOT / "runtime", PACKAGE_ROOT / "baseline"):
+    if _p.is_dir():
+        sys.path.insert(0, str(_p))
+        break
 from qnn_policy import PaligemmaPi05Tokenizer, QNN_DTYPE_MAP, QnnGraphRunner, preprocess_image
 
 QNN_DTYPE_MAP.update({
@@ -124,7 +128,10 @@ class FoldedPolicy:
         self.default_prompt = "pick up knife and spoon and put them into different boxes"
         self.parts = runtime["backbone_parts"]
         self.embedding = np.load(models / "prefix_embedding_fp16.npy", mmap_mode="r")
-        self._lib = open_runner(PACKAGE_ROOT / "baseline/libqnn_runner.so")
+        runner_so = REPO_ROOT / "runtime/lib/libqnn_runner.so"
+        if not runner_so.is_file():
+            runner_so = PACKAGE_ROOT / "baseline/libqnn_runner.so"
+        self._lib = open_runner(runner_so)
         self._state = self._lib.qnn_runner_init(b"/usr/lib/libQnnHtp.so", b"/usr/lib/libQnnSystem.so")
         if not self._state:
             raise RuntimeError("QNN HTP initialization failed")
