@@ -379,7 +379,9 @@ void* qnn_runner_load_context(void* state_ptr, const char* bin_path) {
         st->qnn.contextFree(gh->context, nullptr);
         return nullptr;
     }
-    if (gh->inputs.size() == 1 && st->qnn.memRegister != nullptr) {
+    const char* use_dmabuf_env = getenv("QNN_RUNNER_USE_DMABUF");
+    bool use_dmabuf = (use_dmabuf_env && strcmp(use_dmabuf_env, "1") == 0);
+    if (use_dmabuf && gh->inputs.size() == 1 && st->qnn.memRegister != nullptr) {
         auto dma = lib_mem_dmabuf::DmaBuffer::alloc(gh->inputs[0].nbytes, "/dev/dma_heap/system");
         if (dma && dma->map()) {
             Qnn_MemDescriptor_t desc = QNN_MEM_DESCRIPTOR_INIT;
