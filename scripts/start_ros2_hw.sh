@@ -19,6 +19,7 @@ LEFT_CAN_SERIAL=${LEFT_CAN_SERIAL:-0039003A5746570F20383839}
 RIGHT_CAN_SERIAL=${RIGHT_CAN_SERIAL:-003C00295246570520323934}
 LEFT_CAN=${LEFT_CAN:-$(resolve_can_by_serial "$LEFT_CAN_SERIAL" || echo can1)}
 RIGHT_CAN=${RIGHT_CAN:-$(resolve_can_by_serial "$RIGHT_CAN_SERIAL" || echo can0)}
+SWAP_WRIST_CAMS=${SWAP_WRIST_CAMS:-0}
 LOG="$BASE_DIR/logs/ros2_hw.log"
 mkdir -p "$BASE_DIR/logs"
 
@@ -61,8 +62,8 @@ else
 fi
 
 CAM_LOG="$BASE_DIR/logs/zerocopy_cam.log"
-nohup "$BASE_DIR/runtime/lib/qrb_zerocopy_cam_node" $FRONT_FLAG </dev/null >"$CAM_LOG" 2>&1 &
-echo "Started qrb_zerocopy_cam_node (PID=$!, FLAG=${FRONT_FLAG:-all}, LOG=$CAM_LOG)"
+SWAP_WRIST_CAMS="$SWAP_WRIST_CAMS" nohup "$BASE_DIR/runtime/lib/qrb_zerocopy_cam_node" $FRONT_FLAG </dev/null >"$CAM_LOG" 2>&1 &
+echo "Started qrb_zerocopy_cam_node (PID=$!, FLAG=${FRONT_FLAG:-all}, SWAP_WRIST_CAMS=$SWAP_WRIST_CAMS, LOG=$CAM_LOG)"
 
 nohup "$BASE_DIR/.venv/bin/python" -u "$BASE_DIR/nodes/piper_ros2_node.py" \
   --left_can "$LEFT_CAN" --right_can "$RIGHT_CAN" --no-cameras </dev/null >"$LOG" 2>&1 &

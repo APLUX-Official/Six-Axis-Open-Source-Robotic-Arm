@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -99,10 +100,12 @@ std::vector<CamConfig> resolve_cameras(bool include_front = true) {
       out.push_back({"mid", front, "/mid_camera/color/image_raw", "YUYV"});
     }
   }
+  const char * swap_env = std::getenv("SWAP_WRIST_CAMS");
+  bool swap_wrist = (swap_env && std::string(swap_env) == "1");
   if (dabai.size() >= 2) {
-    out.push_back({"left", dabai[1], "/left_camera/color/image_raw", "MJPG"});
-  }
-  if (!dabai.empty()) {
+    out.push_back({"left", swap_wrist ? dabai[0] : dabai[1], "/left_camera/color/image_raw", "MJPG"});
+    out.push_back({"right", swap_wrist ? dabai[1] : dabai[0], "/right_camera/color/image_raw", "MJPG"});
+  } else if (!dabai.empty()) {
     out.push_back({"right", dabai[0], "/right_camera/color/image_raw", "MJPG"});
   }
   return out;
