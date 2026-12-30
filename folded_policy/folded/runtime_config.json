@@ -1,0 +1,33 @@
+{
+  "graph_profile": "tutorial03_folded",
+  "backbone_phi": false,
+  "kv_layout": "S-first",
+  "embedding_native": false,
+  "kv_native": true,
+  "vision_mode": "single_serial",
+  "vision_core_ids": [
+    0
+  ],
+  "precision": "w8a16",
+  "kv_dtype": "uint8",
+  "qnn_runtime_version": "2.48.40.260702",
+  "backbone_process": false,
+  "expert_param_bw": 4,
+  "backbone_parts": [
+    {
+      "name": "backbone_part1",
+      "input": "cat",
+      "output": "add_47"
+    },
+    {
+      "name": "backbone_part2",
+      "input": "add_47",
+      "output": "add_95"
+    },
+    {
+      "name": "backbone_part3",
+      "input": "add_95",
+      "output": null
+    }
+  ]
+}

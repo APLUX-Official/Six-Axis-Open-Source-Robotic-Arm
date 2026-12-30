@@ -5,7 +5,6 @@ __pycache__/
 /logs/
 folded_policy/logs/
 /models/
-folded_policy/folded/
 folded_policy/baseline/
 qrb_camera_ws/build/
 qrb_camera_ws/install/
@@ -14,6 +13,9 @@ runtime/lib/
 runtime/native/build_*/
 *.bin
 *.npy
+!folded_policy/folded/
+!folded_policy/folded/*.bin
+!folded_policy/folded/*.npy
 *.onnx
 *.so
 *.pid
