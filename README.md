@@ -1,76 +1,83 @@
-# Pi0.5 on Qualcomm IQ9 (QCS9075) — QIR SDK 端侧双臂部署指南
+English | [简体中文](README.zh-CN.md)
 
-本项目实现在 **高通 IQ9（QCS9075，Ubuntu 24.04，Hexagon HTP v73 NPU）** 单板上，基于 **QIR SDK（`qirp-sdk` / ROS 2 Jazzy）** 完成 `pi0.5` VLA 模型推理与 **松灵（Agilex）PiPER USB 双机械臂 + 3 路 USB 相机** 的全闭环控制。
+# Pi0.5 on Qualcomm IQ9 (QCS9075) — On-Device Dual-Arm Deployment Guide with QIR SDK
 
-- **单板全闭环**：无需外接 GPU 服务器与工控机，相机采集、DMA-BUF 零拷贝、NPU 推理（约 `500 ms`/次）与双臂控制全部运行在一台 IQ9 上；
-- **QIR SDK 全链路**：`qrb_ros_camera 4.0`（RealSense 后端）+ `lib_mem_dmabuf` / `qrb_ros_transport_image_type`（DMA-BUF 零拷贝）+ `qrb_ros_tensor_list_msgs/TensorList` + `QAIRT / QNN HTP v73` + `FastRPC`；
-- **Web 控制台（`:8090`）**：按需订阅 MJPEG over HTTP 实时三路相机预览（`<100 ms` 低延迟，空闲零编码开销）+ **“停止推理” / “停止并归零位”** 急停按钮。
+This project implements closed-loop `pi0.5` VLA model inference and dual-arm control on a single **Qualcomm IQ9 (QCS9075, Ubuntu 24.04, Hexagon HTP v73 NPU)** board using **QIR SDK (`qirp-sdk` / ROS 2 Jazzy)**, driving **two Agilex PiPER USB robotic arms and three USB cameras**.
+
+- **Single-Board Closed-Loop Control**: No external GPU server or industrial PC is required. Camera capture, DMA-BUF zero-copy transport, NPU inference (~`500 ms`/step), and dual-arm control all run on a single IQ9 board.
+- **Full QIR SDK Pipeline**: `qrb_ros_camera 4.0` (RealSense backend) + `lib_mem_dmabuf` / `qrb_ros_transport_image_type` (DMA-BUF zero-copy) + `qrb_ros_tensor_list_msgs/TensorList` + `QAIRT / QNN HTP v73` + `FastRPC`.
+- **Web Console (`:8090`)**: On-demand MJPEG over HTTP live preview for all three cameras (`<100 ms` latency, zero encoding overhead when idle) plus **"Stop Inference" / "Stop & Home"** emergency-stop buttons.
+
+### Related Documentation
+
+- [QIR-SDK Usage Inventory](docs/QIR_SDK_USAGE.md)
+- [IQ9 WebSocket Policy Bridge Service](folded_policy/ws_bridge/README.md)
 
 ---
 
-## 1. 系统架构
+## 1. System Architecture
 
 ```text
-  前视 RealSense D435i ──▶ qrb_ros_camera 4.0 (realsense_container, DMA-BUF) ──▶ /mid_camera/color/image_raw
-  左右腕 2× Dabai DC1  ──▶ qrb_zerocopy_cam_node (lib_mem_dmabuf, intra-process) ──▶ /left|right_camera/color/image_raw
+  Front RealSense D435i  ──▶ qrb_ros_camera 4.0 (realsense_container, DMA-BUF) ──▶ /mid_camera/color/image_raw
+  2× Wrist Dabai DC1     ──▶ qrb_zerocopy_cam_node (lib_mem_dmabuf, intra-process) ─▶ /left|right_camera/color/image_raw
                                                                                           │
-  松灵 PiPER 双臂(CAN) ◀──▶ piper_ros2_node.py (--no-cameras) ◀── /left|right_joint_states*
+  Agilex PiPER Arms (CAN)◀──▶ piper_ros2_node.py (--no-cameras) ◀── /left|right_joint_states*
                                                                                           │
-  控制客户端（二选一）：                                                                   ▼
-    • QIR SDK 原生直连: pi05_ros2_client.py ──(qrb_ros_tensor_list_msgs/TensorList)──▶ /pi05_ros2_policy_node (HTP v73)
-    • WebSocket 对照版: pi05_ws_client.py   ──▶ policy_server_v2_ros2.py (:16673) ──────▶ /pi05_ros2_policy_node (HTP v73)
+  Control Client (choose one):                                                            ▼
+    • Native QIR SDK: pi05_ros2_client.py ──(qrb_ros_tensor_list_msgs/TensorList)──▶ /pi05_ros2_policy_node (HTP v73)
+    • WebSocket Bridge: pi05_ws_client.py ──▶ policy_server_v2_ros2.py (:16673) ───▶ /pi05_ros2_policy_node (HTP v73)
                                                                                           │
-  Web 预览与急停 (:8090): cam_preview_ros2_server.py (按需订阅 MJPEG over HTTP + 停止/归零位) ◀──┘
+  Web Preview & E-Stop (:8090): cam_preview_ros2_server.py (on-demand MJPEG over HTTP + Stop/Home) ◀──┘
 ```
 
 ---
 
-## 2. 硬件清单与接线（裸机 IQ9 + 松灵 USB 机械臂）
+## 2. Hardware Bill & Wiring (Bare-Metal IQ9 + Agilex USB Robotic Arms)
 
-| 组件                            | 数量 | 接口与接线说明                                                                             |
-| ------------------------------- | ---- | ------------------------------------------------------------------------------------------ |
-| **高通 IQ9 开发板**       | 1    | Ubuntu 24.04.4 LTS (aarch64)，QCS9075（双 CDSP HTP v73）                                   |
-| **松灵 PiPER 双机械臂**   | 2    | 每条臂配 1 个 **USB-to-CAN 适配器（candleLight / gs_usb）**，通过 USB-C Hub 接入 IQ9 |
-| **Intel RealSense D435i** | 1    | 前视主相机，建议接 **USB 3.0** 口                                                    |
-| **Orbbec Dabai DC1**      | 2    | 左腕 / 右腕相机，接 USB Hub                                                                |
+| Component                 | Qty | Interface & Wiring Notes                                                                                    |
+| ------------------------- | --- | ----------------------------------------------------------------------------------------------------------- |
+| **Qualcomm IQ9 Dev Board**| 1   | Ubuntu 24.04.4 LTS (aarch64), QCS9075 (dual CDSP HTP v73)                                                   |
+| **Agilex PiPER Arms**     | 2   | Each arm connects via 1 **USB-to-CAN adapter (candleLight / gs_usb)** plugged into IQ9 through a USB-C Hub |
+| **Intel RealSense D435i** | 1   | Front main camera, recommended on a **USB 3.0** port                                                        |
+| **Orbbec Dabai DC1**      | 2   | Left-wrist / right-wrist cameras connected via USB Hub                                                      |
 
-### 2.1 确认 USB CAN 与相机已识别
+### 2.1 Verify USB-CAN and Camera Enumeration
 
-接好线并给机械臂上电后，在 IQ9 上检查设备：
+After connecting all cables and powering on the robotic arms, inspect the devices on IQ9:
 
 ```bash
-# 1. 查看 2 个 CAN 口（未激活时显示 DOWN，正常）
+# 1. Check the 2 CAN interfaces (showing DOWN before activation is normal)
 ip -br link show | grep can
 
-# 2. 查看左右臂 USB-to-CAN 适配器的硬件序列号（用于固定左右臂，防止重启后 can0/can1 对调）
+# 2. Check the hardware serial numbers of the left/right USB-to-CAN adapters (used to pin left/right arms across reboots)
 for i in can0 can1; do
   echo "=== $i ==="
   udevadm info -q property -p /sys/class/net/$i | grep -E 'ID_SERIAL_SHORT|DEVPATH'
 done
 
-# 3. 查看 3 个 USB 相机设备
+# 3. Check the 3 USB camera devices
 ls -la /dev/v4l/by-id/
 ```
 
-> **提示**：[start_ros2_hw.sh](scripts/start_ros2_hw.sh) 支持通过环境变量 `LEFT_CAN_SERIAL` 和 `RIGHT_CAN_SERIAL` 按序列号自动绑定左/右臂（默认 fallback 为 `can1`=左臂、`can0`=右臂）。如果发现左右臂方向相反，只需交换这两个序列号或运行 `LEFT_CAN=can0 RIGHT_CAN=can1 bash scripts/start_ros2_hw.sh`。
+> **Tip**: [start_ros2_hw.sh](scripts/start_ros2_hw.sh) supports binding the left and right arms by serial number via `LEFT_CAN_SERIAL` and `RIGHT_CAN_SERIAL` (default fallback: `can1` = left arm, `can0` = right arm). If the left and right arms move in swapped directions, swap those two serial numbers or run `LEFT_CAN=can0 RIGHT_CAN=can1 bash scripts/start_ros2_hw.sh`.
 
 ---
 
-## 3. 从零裸机 IQ9 复刻步骤
+## 3. From-Scratch Setup on Bare-Metal IQ9
 
-### 第 1 步：安装 QIR SDK（`qirp-sdk` + ROS 2 Jazzy + QNN）
+### Step 1: Install QIR SDK (`qirp-sdk` + ROS 2 Jazzy + QNN)
 
-1. 按高通官方文档在 IQ9 上安装 **QIR SDK（Ubuntu 24.04 / ROS 2 Jazzy）**，确保以下核心包就位：
-   - `qirp-sdk`、`qairt-libs`、`qairt-headers`、`qairt-dsp-binaries`、`qcom-fastrpc1`
-   - `ros-jazzy-qrb-ros-tensor-list-msgs`、`ros-jazzy-lib-mem-dmabuf`、`ros-jazzy-qrb-ros-transport-image-type`
-2. 验证 HTP v73 NPU 硬件通路正常：
+1. Follow Qualcomm's official documentation to install **QIR SDK (Ubuntu 24.04 / ROS 2 Jazzy)** on IQ9 and ensure the following core packages are present:
+   - `qirp-sdk`, `qairt-libs`, `qairt-headers`, `qairt-dsp-binaries`, `qcom-fastrpc1`
+   - `ros-jazzy-qrb-ros-tensor-list-msgs`, `ros-jazzy-lib-mem-dmabuf`, `ros-jazzy-qrb-ros-transport-image-type`
+2. Verify the HTP v73 NPU hardware path:
    ```bash
    export ADSP_LIBRARY_PATH="/usr/share/qcom/sa8775p/Qualcomm/SA8775P-RIDE/dsp/cdsp;/usr/share/qcom/sa8775p/Qualcomm/SA8775P-RIDE/dsp/cdsp1;/usr/lib/rfsa/adsp;/dsp"
    qnn-platform-validator --backend dsp --testBackend
-   # 预期输出包含: Hexagon Architecture V73 及 Unit Test: Passed
+   # Expected output includes: Hexagon Architecture V73 and Unit Test: Passed
    ```
 
-### 第 2 步：安装系统依赖与权限配置
+### Step 2: Install System Dependencies and Configure Permissions
 
 ```bash
 sudo apt-get update
@@ -82,137 +89,138 @@ sudo apt-get install -y \
   can-utils \
   cmake g++ pkg-config libopencv-dev
 
-# 1. 确保当前用户在 video / dmaheap 相关权限组中（用于访问相机与 /dev/dma_heap/system）
+# 1. Ensure the current user is in the video group (for camera and /dev/dma_heap/system access)
 sudo usermod -aG video "$USER"
 
-# 2. 配置免密 ip link（让 start_ros2_hw.sh 自动拉起 1Mbps CAN，无需输入密码）
+# 2. Configure passwordless ip link (allows start_ros2_hw.sh to bring up 1 Mbps CAN automatically)
 echo "$USER ALL=(root) NOPASSWD: /usr/sbin/ip link set *" | sudo tee /etc/sudoers.d/piper-can
 sudo chmod 0440 /etc/sudoers.d/piper-can
 ```
 
-*(执行 `usermod` 后建议重新登录 SSH 一次使组权限生效。)*
+*(Re-login via SSH after `usermod` so the new group membership takes effect.)*
 
-### 第 3 步：拉取代码并配置 Python 虚拟环境
+### Step 3: Clone the Repository and Set Up the Python Virtual Environment
 
 ```bash
 cd ~
-# 将本项目放置于 ~/pi05_iq9
-git clone http://192.168.110.22:8880/robot/pi05_iq9.git pi05_iq9
+# Initialize Git LFS and clone this repository into ~/pi05_iq9
+git lfs install
+git clone https://github.com/APLUX-Official/Six-Axis-Open-Source-Robotic-Arm.git pi05_iq9
 cd ~/pi05_iq9
 
-# 使用 --system-site-packages 继承 ROS 2 Jazzy 的 rclpy 与 qrb_ros_tensor_list_msgs
+# Use --system-site-packages to inherit ROS 2 Jazzy's rclpy and qrb_ros_tensor_list_msgs
 python3 -m venv --system-site-packages .venv
 .venv/bin/pip install --upgrade pip
 .venv/bin/pip install -r requirements.txt
 ```
 
-### 第 4 步：编译 C++ 零拷贝相机节点与 QNN 运行库
+### Step 4: Build the C++ Zero-Copy Camera Node and QNN Runner Libraries
 
 ```bash
 cd ~/pi05_iq9
 bash runtime/native/build.sh
 ```
 
-编译成功后会在 `runtime/lib/` 下生成：
+A successful build generates the following artifacts under `runtime/lib/`:
 
-- `libqnn_runner.so`（QNN HTP v73 + DMA-BUF 运行库）
+- `libqnn_runner.so` (QNN HTP v73 + DMA-BUF runtime library)
 - `libqrb_vision_bridge.so`
-- `qrb_zerocopy_cam_node`（C++ 进程内 `lib_mem_dmabuf` 零拷贝相机容器）
+- `qrb_zerocopy_cam_node` (C++ intra-process `lib_mem_dmabuf` zero-copy camera container)
 
-### 第 5 步：（推荐）编译 `qrb_camera 4.0.0` RealSense 后端
+### Step 5: (Recommended) Build the `qrb_camera 4.0.0` RealSense Backend
 
-系统 `apt` 源自带的 `ros-jazzy-qrb-ros-camera`（`2.0.2`）仅包含 MIPI QMMF 后端，不含 USB RealSense 后端。本仓库已将高通 `qualcomm-qrb-ros` 新版源码（`plugin_discovery`、`lib_mem_dmabuf 1.1.3`、`qrb_ros_transport 1.4.0`、`qrb_camera 4.0.0`、`qrb_ros_camera 4.0.0`）直接随仓打包在 `~/pi05_iq9/qrb_camera_ws/src/` 下，一键编译即可：
+The `ros-jazzy-qrb-ros-camera` (`2.0.2`) package in the default `apt` repository only ships the MIPI QMMF backend and lacks the USB RealSense backend. This repository bundles Qualcomm's newer `qualcomm-qrb-ros` sources (`plugin_discovery`, `lib_mem_dmabuf 1.1.3`, `qrb_ros_transport 1.4.0`, `qrb_camera 4.0.0`, `qrb_ros_camera 4.0.0`) under `~/pi05_iq9/qrb_camera_ws/src/`. Build them with one command:
 
 ```bash
 cd ~/pi05_iq9
 bash scripts/build_qrb_camera.sh
 ```
 
-> **注意**：`qrb_camera_ws` 必须位于 `~/pi05_iq9/qrb_camera_ws`（`start_ros2_hw.sh` 通过 `$BASE_DIR/qrb_camera_ws/install/setup.bash` 检测）。若跳过此步，`start_ros2_hw.sh` 会自动回退由 `qrb_zerocopy_cam_node` 统一接管全部 3 路相机（同样走 `lib_mem_dmabuf` 零拷贝）。
+> **Note**: `qrb_camera_ws` must be located at `~/pi05_iq9/qrb_camera_ws` (`start_ros2_hw.sh` checks `$BASE_DIR/qrb_camera_ws/install/setup.bash`). If you skip this step, `start_ros2_hw.sh` automatically falls back to `qrb_zerocopy_cam_node` to handle all 3 cameras (still using `lib_mem_dmabuf` zero-copy transport).
 
-### 第 6 步：放入离线编译好的 QNN v73 量化模型文件
+### Step 6: Verify the Offline-Compiled QNN v73 Quantized Model Weights
 
-由于模型权重体积较大（约 3.5 GB，未包含在 Git 仓库中），当前内网复现已预存至共享服务器 `192.168.110.204:/data/share_nips/models/pi05_iq9_folded/`（使用内网 `204` 账号拉取）：
+This repository includes the pre-compiled QNN v73 quantized model weights (~`3.5 GB` total) via **Git LFS** under `~/pi05_iq9/folded_policy/folded/`. If LFS files were not automatically downloaded during `git clone`, pull and verify their SHA256 checksums:
 
 ```bash
-mkdir -p ~/pi05_iq9/folded_policy/folded
-scp -r <USER>@192.168.110.204:/data/share_nips/models/pi05_iq9_folded/* ~/pi05_iq9/folded_policy/folded/
+cd ~/pi05_iq9
+git lfs pull
 cd ~/pi05_iq9/folded_policy/folded && sha256sum -c SHA256SUMS
 ```
 
-目录完整文件清单（合计 `3.5G`）：
+Complete file list (`3.5G` total):
 
-- **量化 `folded` 模型（Vision/Backbone `W8A16` + Action Expert `W4` 混合精度量化，`~500 ms`/次）** → 位于 `~/pi05_iq9/folded_policy/folded/`：
+- **Quantized `folded` model (Vision/Backbone `W8A16` + Action Expert `W4` mixed-precision quantization, ~`500 ms`/step)** → `~/pi05_iq9/folded_policy/folded/`:
   - `vision_encoder.serialized.bin` + `vision_encoder_binary_info.json`
   - `backbone_part{1,2,3}.serialized.bin` + `backbone_part{1,2,3}_binary_info.json`
   - `action_expert_per.serialized.bin` + `action_expert_per_binary_info.json`
-  - `prefix_embedding_fp16.npy`、`norm_stats.json`、`paligemma_tokenizer.model`、`runtime_config.json`、`SHA256SUMS`
+  - `prefix_embedding_fp16.npy`, `norm_stats.json`, `paligemma_tokenizer.model`, `runtime_config.json`, `SHA256SUMS`
 
 ---
 
-## 4. 启动与测试流程
+## 4. Startup and Testing Workflow
 
-### 4.1 一键启动后台全套服务
+### 4.1 Launch All Background Services
 
 ```bash
 bash ~/pi05_iq9/scripts/start_all.sh
 ```
 
-该脚本会依次拉起：
+This script starts:
 
-1. `qrb_ros_camera`（前视 RealSense）+ `qrb_zerocopy_cam_node`（腕部相机）+ `piper_ros2_node.py`（双臂 CAN）；
-2. `/pi05_ros2_policy_node`（QNN HTP v73 常驻推理服务，自动等待预热完成）；
-3. `:8090` Web 预览与急停归零控制台（`cam_preview_ros2_server.py` 按需订阅提供 `/stream/{cam}` MJPEG、`/snap/{cam}`、`/api/status` 与 `/api/stop`、`/api/stop_and_home`）。
+1. `qrb_ros_camera` (front RealSense) + `qrb_zerocopy_cam_node` (wrist cameras) + `piper_ros2_node.py` (dual-arm CAN);
+2. `/pi05_ros2_policy_node` (persistent QNN HTP v73 inference service, automatically waits until warmup finishes);
+3. `:8090` Web preview & emergency-stop/home console (`cam_preview_ros2_server.py`, providing on-demand `/stream/{cam}` MJPEG, `/snap/{cam}`, `/api/status`, `/api/stop`, and `/api/stop_and_home`).
 
-> **重要**：`start_all.sh` 默认会**复用已在运行的策略节点**（防止反复杀掉 QNN 进程导致内核 DMA-BUF 泄漏）。仅在更换模型时才传 `--restart-policy`。
+> **Important**: By default, `start_all.sh` **reuses an already-running policy node** (to prevent repeated QNN process kills from leaking kernel DMA-BUF allocations). Pass `--restart-policy` only when switching models.
 
-### 4.2 检查画面与日志
+### 4.2 Check Camera Feeds and Logs
 
-- 浏览器打开 `http://<IQ9_IP>:8090`，切换 `mid / left / right / 三路并排`，确认三路画面正常；
-- 终端查看日志：
+- Open `http://<IQ9_IP>:8090` in a browser and switch between `mid / left / right / side-by-side` to verify all three camera feeds.
+- Inspect the logs in a terminal:
   ```bash
-  tail -n 15 ~/pi05_iq9/logs/ros2_policy.log     # 确认 QNN warmup 与 ready
-  tail -n 5  ~/pi05_iq9/logs/zerocopy_cam.log    # 确认 [QRB-ZeroCopy] 三路 fd 与帧数递增
+  tail -n 15 ~/pi05_iq9/logs/ros2_policy.log     # Verify QNN warmup and ready status
+  tail -n 5  ~/pi05_iq9/logs/zerocopy_cam.log    # Verify [QRB-ZeroCopy] fds and incrementing frame counts
   ```
 
-### 4.3 干跑测试
+### 4.3 Dry-Run Test
 
 ```bash
 bash ~/pi05_iq9/scripts/run_knife_spoon.sh dry 20
 ```
 
-正常输出应包含：
+Expected output includes:
 
-- `[QIR-SDK] /mid_camera/color/image_raw publishers=['realsense_camera']`（或 `qrb_usb_cam_node`）
+- `[QIR-SDK] /mid_camera/color/image_raw publishers=['realsense_camera']` (or `qrb_usb_cam_node`)
 - `[QIR-SDK TensorList] ... npu=~500ms topic=/qrb_inference_output_tensor`
-- `Executed control steps: 20`、`Fallback hold steps: 0`。
+- `Executed control steps: 20` and `Fallback hold steps: 0`.
 
-### 4.4 真机测试与急停归零
+### 4.4 Real-Robot Execution and Emergency Stop / Home
 
 ```bash
-# 上真机执行（请先确认桌面净空、已打开 :8090 控制台准备随时点击停止按钮；单轮验收建议传 300 步）
+# Run on real hardware (ensure the workspace is clear and :8090 console is open; 300 steps recommended per acceptance round)
 bash ~/pi05_iq9/scripts/run_knife_spoon.sh real 300
 ```
 
-- **随时停止并平滑回零位（无物理急停按钮，不推荐直接断电停止）**：
-  - 在浏览器 `http://<IQ9_IP>:8090` 点击顶部 **“停止推理”** 或 **“停止并归零位”**（均会平滑回零位）；
-  - 或在运行终端按 **`Ctrl+C`**（等待 `2.5s` 平滑回零；1s 后再按一次可强制中止）；
-  - 或执行：`pkill -INT -f '[p]i05_(ros2|ws)_client.py'`。
+- **Stop anytime and smoothly return to home (no physical E-stop button; cutting power directly is not recommended)**:
+  - Click **"Stop Inference"** or **"Stop & Home"** at the top of `http://<IQ9_IP>:8090` (both smoothly return the arms to home);
+  - Or press **`Ctrl+C`** in the terminal (waits `2.5s` for smooth homing; press again after 1s to force-abort);
+  - Or run: `pkill -INT -f '[p]i05_(ros2|ws)_client.py'`.
 
-### 4.5 （可选）OpenPI WebSocket Client 对照测试
+### 4.5 (Optional) OpenPI WebSocket Client Comparison Test
 
 ```bash
-# 1. 启动 :16673 WebSocket 桥接（后端仍通过 /qrb_inference_*_tensor 调用常驻策略节点，故需先运行 start_all.sh）
+# 1. Start the :16673 WebSocket bridge (still calls the persistent policy node via /qrb_inference_*_tensor, so run start_all.sh first)
 cd ~/pi05_iq9/folded_policy && mkdir -p logs
 nohup ./ws_bridge/start_websocket_policy.sh --host 127.0.0.1 --port 16673 \
   </dev/null >logs/websocket_policy.log 2>&1 &
 curl -fsS http://127.0.0.1:16673/healthz
 
-# 2. 运行客户端不直接组装 TensorList 的 WebSocket Client（也可填远程 GPU 服务器的 WS_HOST/WS_PORT）
+# 2. Run the WebSocket client without assembling TensorList on the client side (also works with a remote GPU server via WS_HOST/WS_PORT)
 WS_HOST=127.0.0.1 WS_PORT=16673 bash ~/pi05_iq9/scripts/run_knife_spoon_ws.sh dry 20
 ```
 
-### 4.6 关闭所有后台服务
+### 4.6 Stop All Background Services
 
 ```bash
 bash ~/pi05_iq9/scripts/stop_all.sh
@@ -221,7 +229,7 @@ pkill -f '[p]olicy_server_v2_ros2.py' || true
 
 ---
 
-## 5. 验证是否真正使用 QIR SDK
+## 5. Verifying Native QIR SDK Usage
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -230,7 +238,7 @@ ros2 topic info -v /qrb_inference_input_tensor
 ros2 topic info -v /qrb_inference_output_tensor
 curl -fsS http://127.0.0.1:8090/api/status
 
-# 检查推理进程打开的 FastRPC NPU 句柄与 DMA-BUF 映射
+# Inspect FastRPC NPU handles and DMA-BUF mappings held by the inference process
 PID=$(pgrep -f '[p]i05_ros2_policy_node.py')
 ls -la /proc/$PID/fd | grep fastrpc
 awk '{print $6}' /proc/$PID/maps | grep -E 'Qnn|cdsprpc|dmabuf' | sort -u
@@ -238,9 +246,9 @@ awk '{print $6}' /proc/$PID/maps | grep -E 'Qnn|cdsprpc|dmabuf' | sort -u
 
 ---
 
-## 6. 常见问题排查
+## 6. Troubleshooting
 
-1. **双臂方向反了（往外走）**：交换 `start_ros2_hw.sh` 中的 `LEFT_CAN_SERIAL` 与 `RIGHT_CAN_SERIAL`。
-2. **`open dma heap failed`**：检查 `/dev/dma_heap/system` 权限及当前用户是否在 `video` 组中。
-3. **RealSense 重启后打不开**：`qrb_ros_camera 4.0`（或 `qrb_zerocopy_cam_node` 的 `YUYV` 自动探测）已自动规避 Depth/RGB 节点编号漂移问题；若偶发 USB 抢占，重新运行一次 `bash scripts/start_ros2_hw.sh` 即可。
-4. **避免频繁 `--restart-policy`**：IQ9 kernel 6.8 FastRPC 在反复强杀重加载数 GB 模型时易累积内核 DMA-BUF 残留，日常直接用 `start_all.sh` 复用常驻策略节点即可。
+1. **Arms move in swapped/outward directions**: Swap `LEFT_CAN_SERIAL` and `RIGHT_CAN_SERIAL` in `start_ros2_hw.sh`.
+2. **`open dma heap failed`**: Check permissions on `/dev/dma_heap/system` and ensure your user is in the `video` group.
+3. **RealSense fails to open after reboot**: `qrb_ros_camera 4.0` (or `YUYV` auto-probing in `qrb_zerocopy_cam_node`) automatically avoids Depth/RGB node index drift. If occasional USB contention occurs, re-run `bash scripts/start_ros2_hw.sh`.
+4. **Avoid frequent `--restart-policy`**: On IQ9 kernel 6.8, repeatedly force-killing and reloading multi-GB models via FastRPC can accumulate residual kernel DMA-BUF allocations. For daily use, run `start_all.sh` to reuse the persistent policy node.
