@@ -8,11 +8,6 @@ This project implements closed-loop `pi0.5` VLA model inference and dual-arm con
 - **Full QIR SDK Pipeline**: `qrb_ros_camera 4.0` (RealSense backend) + `lib_mem_dmabuf` / `qrb_ros_transport_image_type` (DMA-BUF zero-copy) + `qrb_ros_tensor_list_msgs/TensorList` + `QAIRT / QNN HTP v73` + `FastRPC`.
 - **Web Console (`:8090`)**: On-demand MJPEG over HTTP live preview for all three cameras (`<100 ms` latency, zero encoding overhead when idle) plus **"Stop Inference" / "Stop & Home"** emergency-stop buttons.
 
-### Related Documentation
-
-- [QIR-SDK Usage Inventory](docs/QIR_SDK_USAGE.md)
-- [IQ9 WebSocket Policy Bridge Service](folded_policy/ws_bridge/README.md)
-
 ---
 
 ## 1. System Architecture
@@ -23,9 +18,8 @@ This project implements closed-loop `pi0.5` VLA model inference and dual-arm con
                                                                                           │
   Agilex PiPER Arms (CAN)◀──▶ piper_ros2_node.py (--no-cameras) ◀── /left|right_joint_states*
                                                                                           │
-  Control Client (choose one):                                                            ▼
-    • Native QIR SDK: pi05_ros2_client.py ──(qrb_ros_tensor_list_msgs/TensorList)──▶ /pi05_ros2_policy_node (HTP v73)
-    • WebSocket Bridge: pi05_ws_client.py ──▶ policy_server_v2_ros2.py (:16673) ───▶ /pi05_ros2_policy_node (HTP v73)
+  Control Client (Native QIR SDK):                                                        ▼
+    • pi05_ros2_client.py ──(qrb_ros_tensor_list_msgs/TensorList)──▶ /pi05_ros2_policy_node (HTP v73)
                                                                                           │
   Web Preview & E-Stop (:8090): cam_preview_ros2_server.py (on-demand MJPEG over HTTP + Stop/Home) ◀──┘
 ```
@@ -110,7 +104,7 @@ cd ~
 git lfs install
 git clone https://github.com/APLUX-Official/Six-Axis-Open-Source-Robotic-Arm.git pi05_iq9
 cd ~/pi05_iq9
-chmod +x scripts/*.sh runtime/native/build.sh folded_policy/ws_bridge/*.sh
+chmod +x scripts/*.sh runtime/native/build.sh
 
 # Use --system-site-packages to inherit ROS 2 Jazzy's rclpy and qrb_ros_tensor_list_msgs
 python3 -m venv --system-site-packages .venv
@@ -211,26 +205,12 @@ bash ~/pi05_iq9/scripts/run_knife_spoon.sh real 300
 - **Stop anytime and smoothly return to home (no physical E-stop button; cutting power directly is not recommended)**:
   - Click **"Stop Inference"** or **"Stop & Home"** at the top of `http://<IQ9_IP>:8090` (both smoothly return the arms to home);
   - Or press **`Ctrl+C`** in the terminal (waits `2.5s` for smooth homing; press again after 1s to force-abort);
-  - Or run: `pkill -INT -f '[p]i05_(ros2|ws)_client.py'`.
+  - Or run: `pkill -INT -f '[p]i05_ros2_client.py'`.
 
-### 4.5 (Optional) OpenPI WebSocket Client Comparison Test
-
-```bash
-# 1. Start the :16673 WebSocket bridge (still calls the persistent policy node via /qrb_inference_*_tensor, so run start_all.sh first)
-cd ~/pi05_iq9/folded_policy && mkdir -p logs
-nohup ./ws_bridge/start_websocket_policy.sh --host 127.0.0.1 --port 16673 \
-  </dev/null >logs/websocket_policy.log 2>&1 &
-curl -fsS http://127.0.0.1:16673/healthz
-
-# 2. Run the WebSocket client without assembling TensorList on the client side (also works with a remote GPU server via WS_HOST/WS_PORT)
-WS_HOST=127.0.0.1 WS_PORT=16673 bash ~/pi05_iq9/scripts/run_knife_spoon_ws.sh dry 20
-```
-
-### 4.6 Stop All Background Services
+### 4.5 Stop All Background Services
 
 ```bash
 bash ~/pi05_iq9/scripts/stop_all.sh
-pkill -f '[p]olicy_server_v2_ros2.py' || true
 ```
 
 ---

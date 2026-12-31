@@ -8,11 +8,6 @@
 - **QIR SDK 全链路**：`qrb_ros_camera 4.0`（RealSense 后端）+ `lib_mem_dmabuf` / `qrb_ros_transport_image_type`（DMA-BUF 零拷贝）+ `qrb_ros_tensor_list_msgs/TensorList` + `QAIRT / QNN HTP v73` + `FastRPC`；
 - **Web 控制台（`:8090`）**：按需订阅 MJPEG over HTTP 实时三路相机预览（`<100 ms` 低延迟，空闲零编码开销）+ **“停止推理” / “停止并归零位”** 急停按钮。
 
-### 相关文档
-
-- [QIR-SDK 使用清单](docs/QIR_SDK_USAGE.zh-CN.md)
-- [IQ9 WebSocket 策略桥接服务](folded_policy/ws_bridge/README.zh-CN.md)
-
 ---
 
 ## 1. 系统架构
@@ -23,9 +18,8 @@
                                                                                           │
   松灵 PiPER 双臂(CAN) ◀──▶ piper_ros2_node.py (--no-cameras) ◀── /left|right_joint_states*
                                                                                           │
-  控制客户端（二选一）：                                                                   ▼
-    • QIR SDK 原生直连: pi05_ros2_client.py ──(qrb_ros_tensor_list_msgs/TensorList)──▶ /pi05_ros2_policy_node (HTP v73)
-    • WebSocket 对照版: pi05_ws_client.py   ──▶ policy_server_v2_ros2.py (:16673) ──────▶ /pi05_ros2_policy_node (HTP v73)
+  控制客户端（QIR SDK 原生直连）：                                                        ▼
+    • pi05_ros2_client.py ──(qrb_ros_tensor_list_msgs/TensorList)──▶ /pi05_ros2_policy_node (HTP v73)
                                                                                           │
   Web 预览与急停 (:8090): cam_preview_ros2_server.py (按需订阅 MJPEG over HTTP + 停止/归零位) ◀──┘
 ```
@@ -110,7 +104,7 @@ cd ~
 git lfs install
 git clone https://github.com/APLUX-Official/Six-Axis-Open-Source-Robotic-Arm.git pi05_iq9
 cd ~/pi05_iq9
-chmod +x scripts/*.sh runtime/native/build.sh folded_policy/ws_bridge/*.sh
+chmod +x scripts/*.sh runtime/native/build.sh
 
 # 使用 --system-site-packages 继承 ROS 2 Jazzy 的 rclpy 与 qrb_ros_tensor_list_msgs
 python3 -m venv --system-site-packages .venv
@@ -211,26 +205,12 @@ bash ~/pi05_iq9/scripts/run_knife_spoon.sh real 300
 - **随时停止并平滑回零位（无物理急停按钮，不推荐直接断电停止）**：
   - 在浏览器 `http://<IQ9_IP>:8090` 点击顶部 **“停止推理”** 或 **“停止并归零位”**（均会平滑回零位）；
   - 或在运行终端按 **`Ctrl+C`**（等待 `2.5s` 平滑回零；1s 后再按一次可强制中止）；
-  - 或执行：`pkill -INT -f '[p]i05_(ros2|ws)_client.py'`。
+  - 或执行：`pkill -INT -f '[p]i05_ros2_client.py'`。
 
-### 4.5 （可选）OpenPI WebSocket Client 对照测试
-
-```bash
-# 1. 启动 :16673 WebSocket 桥接（后端仍通过 /qrb_inference_*_tensor 调用常驻策略节点，故需先运行 start_all.sh）
-cd ~/pi05_iq9/folded_policy && mkdir -p logs
-nohup ./ws_bridge/start_websocket_policy.sh --host 127.0.0.1 --port 16673 \
-  </dev/null >logs/websocket_policy.log 2>&1 &
-curl -fsS http://127.0.0.1:16673/healthz
-
-# 2. 运行客户端不直接组装 TensorList 的 WebSocket Client（也可填远程 GPU 服务器的 WS_HOST/WS_PORT）
-WS_HOST=127.0.0.1 WS_PORT=16673 bash ~/pi05_iq9/scripts/run_knife_spoon_ws.sh dry 20
-```
-
-### 4.6 关闭所有后台服务
+### 4.5 关闭所有后台服务
 
 ```bash
 bash ~/pi05_iq9/scripts/stop_all.sh
-pkill -f '[p]olicy_server_v2_ros2.py' || true
 ```
 
 ---
