@@ -2,7 +2,7 @@ English | [简体中文](README.zh-CN.md)
 
 # Pi0.5 on Qualcomm IQ9 (QCS9075) — Demo Usage & Reproduction Guide
 
-This repository provides the on-device `pi0.5` dual-arm manipulation demo for **Qualcomm Dragonwing IQ9 EVK (QCS9075, Ubuntu 24.04.x LTS, Hexagon HTP v73 NPU)**. Powered by **QIR SDK (`qirp-sdk 2.4.4` / ROS 2 Jazzy)**, it runs 3-camera capture, NPU inference (~`500 ms`/step), and closed-loop dual-arm control on a single IQ9 board with no external GPU server or x86 IPC.
+This repository provides the on-device `pi0.5` dual-arm manipulation demo for **Qualcomm Dragonwing IQ9 EVK (QCS9075, Ubuntu 24.04.x LTS, Hexagon HTP v73 NPU)**. Powered by **QIR SDK (`qirp-sdk 2.4.4` / ROS 2 Jazzy)**, it runs 3-camera capture, NPU inference (≈ `500 ms`/step), and closed-loop dual-arm control on a single IQ9 board with no external GPU server or x86 IPC.
 
 ### Core Specifications
 
@@ -13,7 +13,7 @@ This repository provides the on-device `pi0.5` dual-arm manipulation demo for **
 | **Robotic Arms** | Agilex PiPER × 2 (6-DoF + 1 gripper = 7 DOF per arm, 14 DOF total) |
 | **Cameras** | 1 × Intel RealSense D435i (front) + 2 × Orbbec Dabai DC1 (left/right wrists), `640×480 rgb8` |
 | **Policy Model** | `pi0.5` mixed-precision quantized `folded` model (Vision/Backbone `W8A16` + Action Expert `W4`, `3.5 GB`), `[50, 14]` action chunk |
-| **Control Rate** | `control_dt = 0.03 s` (~33.3 Hz), `horizon_steps = 40` (~`1.2 s` per chunk) |
+| **Control Rate** | `control_dt = 0.03 s` (≈ 33.3 Hz), `horizon_steps = 40` (≈ `1.2 s` per chunk) |
 | **Web Console** | `http://<IQ9_IP>:8090` (live 3-camera MJPEG preview + **Stop Inference** / **Stop & Home**) |
 
 ### System Architecture
@@ -153,7 +153,7 @@ bash ~/pi05_iq9/scripts/run_knife_spoon.sh real 300
 | --- | --- | --- |
 | `prompt` | `"pick up the knife and the spoon, and place them into separate boxes"` | Fixed task prompt (trained on `knife and spoon`, generalizes to fork; keep unchanged) |
 | `horizon_steps` | `40` | Steps executed per `[50, 14]` action chunk; smaller refreshes faster, larger is smoother |
-| `control_dt` | `0.03` | Control step period in seconds (~33.3 Hz; `40 × 0.03 = 1.2 s`/chunk) |
+| `control_dt` | `0.03` | Control step period in seconds (≈ 33.3 Hz; `40 × 0.03 = 1.2 s`/chunk) |
 | `inference_latency_p95_ms` | `550.0` | P95 inference latency estimate (ms); too small triggers `Fallback hold steps > 0` |
 | `max_hold_steps` | `40` | Max hold steps while waiting for the next action chunk |
 | `max_arm_joint_delta_per_step` | `0.03` | Max joint delta per step (rad); tunable within `0.025–0.035` |

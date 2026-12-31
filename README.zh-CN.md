@@ -13,7 +13,7 @@
 | **机械臂** | 松灵（Agilex）PiPER × 2（单臂 6 轴 + 1 夹爪 = 7 DOF，双臂 14 DOF） |
 | **相机配置** | 1 × Intel RealSense D435i（前视）+ 2 × Orbbec Dabai DC1（左/右腕），`640×480 rgb8` |
 | **交付模型** | `pi0.5` 混合精度量化 `folded` 模型（Vision/Backbone `W8A16` + Action Expert `W4`，`3.5 GB`），`[50, 14]` 动作块 |
-| **控制频率** | `control_dt = 0.03 s`（~33.3 Hz），`horizon_steps = 40`（每块约 `1.2 s`） |
+| **控制频率** | `control_dt = 0.03 s`（≈ 33.3 Hz），`horizon_steps = 40`（每块约 `1.2 s`） |
 | **Web 控制台** | `http://<IQ9_IP>:8090`（实时三路 MJPEG 预览 + **停止推理** / **停止并归零位**） |
 
 ### 系统架构
@@ -153,7 +153,7 @@ bash ~/pi05_iq9/scripts/run_knife_spoon.sh real 300
 | --- | --- | --- |
 | `prompt` | `"pick up the knife and the spoon, and place them into separate boxes"` | 固定任务提示词（训练标签为 `knife and spoon`，可直接泛化抓叉，保持不变） |
 | `horizon_steps` | `40` | 每个 `[50, 14]` 动作块实际执行的步数；改小刷新更频，改大更连贯 |
-| `control_dt` | `0.03` | 单步控制周期（秒，~33.3 Hz；`40 × 0.03 = 1.2 s`/块） |
+| `control_dt` | `0.03` | 单步控制周期（秒，≈ 33.3 Hz；`40 × 0.03 = 1.2 s`/块） |
 | `inference_latency_p95_ms` | `550.0` | 单次推理耗时 P95 估计（ms）；过小易触发 `Fallback hold steps > 0` |
 | `max_hold_steps` | `40` | 新动作块未及时返回时的最大保持步数 |
 | `max_arm_joint_delta_per_step` | `0.03` | 关节单步最大位移限幅（rad），可微调至 `0.025～0.035` |
