@@ -41,25 +41,28 @@
 | **Intel RealSense D435i** | 1    | 前视主相机，建议接 **USB 3.0** 口                                                    |
 | **Orbbec Dabai DC1**      | 2    | 左腕 / 右腕相机，接 USB Hub                                                                |
 
-### 2.1 确认 USB CAN 与相机已识别
+### 2.1 确认 USB CAN 与相机已识别（序列号永久绑定）
 
-接好线并给机械臂上电后，在 IQ9 上检查设备：
+接好线并给机械臂上电后，由于拔插或重启后 `can0`/`can1` 端口号可能随机漂移，建议通过**拔插单侧 + 对比 `ID_SERIAL_SHORT` 硬件序列号**确定左右臂：
 
 ```bash
-# 1. 查看 2 个 CAN 口（未激活时显示 DOWN，正常）
-ip -br link show | grep can
+# 1. 先拔掉左臂对应的 USB-to-CAN 适配器，查询当前唯一在线 CAN 口的序列号（即为物理右臂）
+for i in /sys/class/net/can*; do
+  echo "=== $(basename "$i") ==="
+  udevadm info -q property -p "$i" | grep ID_SERIAL_SHORT
+done
 
-# 2. 查看左右臂 USB-to-CAN 适配器的硬件序列号（用于固定左右臂，防止重启后 can0/can1 对调）
-for i in can0 can1; do
-  echo "=== $i ==="
-  udevadm info -q property -p /sys/class/net/$i | grep -E 'ID_SERIAL_SHORT|DEVPATH'
+# 2. 插回左臂 USB-to-CAN 等待 2 秒，再次执行同一命令；新出现的 ID_SERIAL_SHORT 即为物理左臂
+for i in /sys/class/net/can*; do
+  echo "=== $(basename "$i") ==="
+  udevadm info -q property -p "$i" | grep ID_SERIAL_SHORT
 done
 
 # 3. 查看 3 个 USB 相机设备
 ls -la /dev/v4l/by-id/
 ```
 
-> **提示**：[start_ros2_hw.sh](scripts/start_ros2_hw.sh) 支持通过环境变量 `LEFT_CAN_SERIAL` 和 `RIGHT_CAN_SERIAL` 按序列号自动绑定左/右臂（默认 fallback 为 `can1`=左臂、`can0`=右臂）。如果发现左右臂方向相反，只需交换这两个序列号或运行 `LEFT_CAN=can0 RIGHT_CAN=can1 bash scripts/start_ros2_hw.sh`。
+> **提示**：将查到的左右臂 `ID_SERIAL_SHORT` 写入 [start_ros2_hw.sh](scripts/start_ros2_hw.sh) 第 18–19 行的 `LEFT_CAN_SERIAL` 和 `RIGHT_CAN_SERIAL` 即可实现按序列号永久绑定（默认 fallback 为 `can1`=左臂、`can0`=右臂）。如果发现左右臂方向相反，只需交换这两个序列号或临时运行 `LEFT_CAN=can0 RIGHT_CAN=can1 bash scripts/start_ros2_hw.sh`。
 
 ---
 
@@ -107,6 +110,7 @@ cd ~
 git lfs install
 git clone https://github.com/APLUX-Official/Six-Axis-Open-Source-Robotic-Arm.git pi05_iq9
 cd ~/pi05_iq9
+chmod +x scripts/*.sh runtime/native/build.sh folded_policy/ws_bridge/*.sh
 
 # 使用 --system-site-packages 继承 ROS 2 Jazzy 的 rclpy 与 qrb_ros_tensor_list_msgs
 python3 -m venv --system-site-packages .venv
@@ -159,6 +163,8 @@ cd ~/pi05_iq9/folded_policy/folded && sha256sum -c SHA256SUMS
 ---
 
 ## 4. 启动与测试流程
+
+> **首次复现建议顺序**：先启动后台服务并在 `http://<IQ9_IP>:8090` 核对三路相机视角与左右臂 CAN 绑定方向，再执行 `run_knife_spoon.sh dry 20` 干跑验证；确认输出正常后，再执行 `run_knife_spoon.sh real 300` 真机抓取。
 
 ### 4.1 一键启动后台全套服务
 
@@ -249,6 +255,8 @@ awk '{print $6}' /proc/$PID/maps | grep -E 'Qnn|cdsprpc|dmabuf' | sort -u
 ## 6. 常见问题排查
 
 1. **双臂方向反了（往外走）**：交换 `start_ros2_hw.sh` 中的 `LEFT_CAN_SERIAL` 与 `RIGHT_CAN_SERIAL`。
-2. **`open dma heap failed`**：检查 `/dev/dma_heap/system` 权限及当前用户是否在 `video` 组中。
-3. **RealSense 重启后打不开**：`qrb_ros_camera 4.0`（或 `qrb_zerocopy_cam_node` 的 `YUYV` 自动探测）已自动规避 Depth/RGB 节点编号漂移问题；若偶发 USB 抢占，重新运行一次 `bash scripts/start_ros2_hw.sh` 即可。
-4. **避免频繁 `--restart-policy`**：IQ9 kernel 6.8 FastRPC 在反复强杀重加载数 GB 模型时易累积内核 DMA-BUF 残留，日常直接用 `start_all.sh` 复用常驻策略节点即可。
+2. **左右腕相机画面反了**：修改 `start_ros2_hw.sh` 中的 `SWAP_WRIST_CAMS`（在 `1` 与 `0` 之间切换），然后重新执行 `bash ~/pi05_iq9/scripts/start_ros2_hw.sh` 并刷新 `:8090` 页面。
+3. **机械臂卸力或断电重上电后 CAN 失效**：在非示教模式下若发现关节可自由移动（卸力），或机械臂 24V 断电重上电后无响应，先执行 `ip -br link show | grep can` 检查状态；若显示 `DOWN`，执行 `sudo ip link set <canX> up type can bitrate 1000000` 重新拉起（若报 `Broken pipe`，请先拔插对应 USB-to-CAN 适配器再拉起），然后重启硬件驱动 `bash ~/pi05_iq9/scripts/start_ros2_hw.sh`。
+4. **`open dma heap failed`**：检查 `/dev/dma_heap/system` 权限及当前用户是否在 `video` 组中。
+5. **RealSense 重启后打不开**：`qrb_ros_camera 4.0`（或 `qrb_zerocopy_cam_node` 的 `YUYV` 自动探测）已自动规避 Depth/RGB 节点编号漂移问题；若偶发 USB 抢占，重新运行一次 `bash scripts/start_ros2_hw.sh` 即可。
+6. **避免频繁 `--restart-policy`**：IQ9 kernel 6.8 FastRPC 在反复强杀重加载数 GB 模型时易累积内核 DMA-BUF 残留，日常直接用 `start_all.sh` 复用常驻策略节点即可。

@@ -41,25 +41,28 @@ This project implements closed-loop `pi0.5` VLA model inference and dual-arm con
 | **Intel RealSense D435i** | 1   | Front main camera, recommended on a **USB 3.0** port                                                        |
 | **Orbbec Dabai DC1**      | 2   | Left-wrist / right-wrist cameras connected via USB Hub                                                      |
 
-### 2.1 Verify USB-CAN and Camera Enumeration
+### 2.1 Verify USB-CAN and Camera Enumeration (Permanent Serial Binding)
 
-After connecting all cables and powering on the robotic arms, inspect the devices on IQ9:
+After connecting all cables and powering on the robotic arms, `can0`/`can1` interface names may drift across unplug/replug or reboots. Identify the left and right arms by **unplugging one adapter and comparing hardware serial numbers (`ID_SERIAL_SHORT`)**:
 
 ```bash
-# 1. Check the 2 CAN interfaces (showing DOWN before activation is normal)
-ip -br link show | grep can
+# 1. Unplug the left arm's USB-to-CAN adapter and query the remaining online CAN interface (this is the physical right arm)
+for i in /sys/class/net/can*; do
+  echo "=== $(basename "$i") ==="
+  udevadm info -q property -p "$i" | grep ID_SERIAL_SHORT
+done
 
-# 2. Check the hardware serial numbers of the left/right USB-to-CAN adapters (used to pin left/right arms across reboots)
-for i in can0 can1; do
-  echo "=== $i ==="
-  udevadm info -q property -p /sys/class/net/$i | grep -E 'ID_SERIAL_SHORT|DEVPATH'
+# 2. Replug the left arm's USB-to-CAN adapter, wait 2s, and run the same command; the newly appearing ID_SERIAL_SHORT is the physical left arm
+for i in /sys/class/net/can*; do
+  echo "=== $(basename "$i") ==="
+  udevadm info -q property -p "$i" | grep ID_SERIAL_SHORT
 done
 
 # 3. Check the 3 USB camera devices
 ls -la /dev/v4l/by-id/
 ```
 
-> **Tip**: [start_ros2_hw.sh](scripts/start_ros2_hw.sh) supports binding the left and right arms by serial number via `LEFT_CAN_SERIAL` and `RIGHT_CAN_SERIAL` (default fallback: `can1` = left arm, `can0` = right arm). If the left and right arms move in swapped directions, swap those two serial numbers or run `LEFT_CAN=can0 RIGHT_CAN=can1 bash scripts/start_ros2_hw.sh`.
+> **Tip**: Write the identified serial numbers into `LEFT_CAN_SERIAL` and `RIGHT_CAN_SERIAL` (lines 18–19) of [start_ros2_hw.sh](scripts/start_ros2_hw.sh) to permanently bind the left and right arms by serial number (default fallback: `can1` = left arm, `can0` = right arm). If the left and right arms move in swapped directions, swap those two serial numbers or temporarily run `LEFT_CAN=can0 RIGHT_CAN=can1 bash scripts/start_ros2_hw.sh`.
 
 ---
 
@@ -107,6 +110,7 @@ cd ~
 git lfs install
 git clone https://github.com/APLUX-Official/Six-Axis-Open-Source-Robotic-Arm.git pi05_iq9
 cd ~/pi05_iq9
+chmod +x scripts/*.sh runtime/native/build.sh folded_policy/ws_bridge/*.sh
 
 # Use --system-site-packages to inherit ROS 2 Jazzy's rclpy and qrb_ros_tensor_list_msgs
 python3 -m venv --system-site-packages .venv
@@ -159,6 +163,8 @@ Complete file list (`3.5G` total):
 ---
 
 ## 4. Startup and Testing Workflow
+
+> **Recommended First-Time Order**: Start the background services and verify all 3 camera views on `http://<IQ9_IP>:8090` plus left/right arm CAN binding first, then run `run_knife_spoon.sh dry 20` for a dry-run check; only proceed to `run_knife_spoon.sh real 300` after the dry-run passes.
 
 ### 4.1 Launch All Background Services
 
@@ -249,6 +255,8 @@ awk '{print $6}' /proc/$PID/maps | grep -E 'Qnn|cdsprpc|dmabuf' | sort -u
 ## 6. Troubleshooting
 
 1. **Arms move in swapped/outward directions**: Swap `LEFT_CAN_SERIAL` and `RIGHT_CAN_SERIAL` in `start_ros2_hw.sh`.
-2. **`open dma heap failed`**: Check permissions on `/dev/dma_heap/system` and ensure your user is in the `video` group.
-3. **RealSense fails to open after reboot**: `qrb_ros_camera 4.0` (or `YUYV` auto-probing in `qrb_zerocopy_cam_node`) automatically avoids Depth/RGB node index drift. If occasional USB contention occurs, re-run `bash scripts/start_ros2_hw.sh`.
-4. **Avoid frequent `--restart-policy`**: On IQ9 kernel 6.8, repeatedly force-killing and reloading multi-GB models via FastRPC can accumulate residual kernel DMA-BUF allocations. For daily use, run `start_all.sh` to reuse the persistent policy node.
+2. **Left/right wrist camera feeds are swapped**: Toggle `SWAP_WRIST_CAMS` (`1` ↔ `0`) in `start_ros2_hw.sh`, then re-run `bash ~/pi05_iq9/scripts/start_ros2_hw.sh` and refresh `:8090`.
+3. **Arm goes limp or CAN drops after power-cycling arms**: If any joint moves freely in non-teach mode (loss of holding torque), or an arm stops responding after a 24V power-cycle, check `ip -br link show | grep can`. If an interface is `DOWN`, bring it back up with `sudo ip link set <canX> up type can bitrate 1000000` (if `Broken pipe` occurs, unplug and replug that USB-to-CAN adapter first), then re-run `bash ~/pi05_iq9/scripts/start_ros2_hw.sh`.
+4. **`open dma heap failed`**: Check permissions on `/dev/dma_heap/system` and ensure your user is in the `video` group.
+5. **RealSense fails to open after reboot**: `qrb_ros_camera 4.0` (or `YUYV` auto-probing in `qrb_zerocopy_cam_node`) automatically avoids Depth/RGB node index drift. If occasional USB contention occurs, re-run `bash scripts/start_ros2_hw.sh`.
+6. **Avoid frequent `--restart-policy`**: On IQ9 kernel 6.8, repeatedly force-killing and reloading multi-GB models via FastRPC can accumulate residual kernel DMA-BUF allocations. For daily use, run `start_all.sh` to reuse the persistent policy node.
